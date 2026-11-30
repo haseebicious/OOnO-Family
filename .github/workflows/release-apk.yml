@@ -33,7 +33,7 @@ jobs:
           fi
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: ${{ steps.gradle_ver.outputs.version }}
 
@@ -47,29 +47,47 @@ jobs:
       - name: Build release APK
         run: gradle assembleRelease
 
-      - name: Align and sign APK
-        env:
-          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
-          STORE_PASS: ${{ secrets.SIGNING_KEYSTORE_PASS }}
-          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
+      - name: Load or auto-create persistent keystore
         run: |
-          printf '%s' "$KEYSTORE_B64" | tr -d '\n\r ' | base64 --decode > release.jks
-          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          if git ls-remote --exit-code --heads origin signing-key >/dev/null 2>&1; then
+            git fetch origin signing-key --depth=1
+            git show FETCH_HEAD:oono-family.jks > /tmp/release.jks
+          else
+            keytool -genkeypair -v \
+              -keystore /tmp/release.jks \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias oono-family \
+              -storepass oonofamily123 \
+              -keypass oonofamily123 \
+              -dname "CN=OOnOFamily, O=Home"
+            BLOB=$(git hash-object -w --stdin < /tmp/release.jks)
+            TREE=$(printf "100644 blob %s\toono-family.jks\n" "$BLOB" | git mktree)
+            COMMIT=$(GIT_AUTHOR_NAME="github-actions[bot]" \
+                     GIT_AUTHOR_EMAIL="github-actions[bot]@users.noreply.github.com" \
+                     GIT_COMMITTER_NAME="github-actions[bot]" \
+                     GIT_COMMITTER_EMAIL="github-actions[bot]@users.noreply.github.com" \
+                     git commit-tree "$TREE" -m "chore: store persistent APK signing key")
+            git push origin "$COMMIT:refs/heads/signing-key"
+          fi
+
+      - name: Align and sign APK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
           RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           test -n "$RAW_APK"
-          "$BUILD_TOOLS/zipalign" -p -f 4 "$RAW_APK" aligned.apk
+          "$BUILD_TOOLS/zipalign" -p -f 4 "$RAW_APK" /tmp/aligned.apk
           "$BUILD_TOOLS/apksigner" sign \
-            --ks release.jks \
-            --ks-pass "env:STORE_PASS" \
-            --ks-key-alias "$KEY_ALIAS" \
-            --key-pass "env:KEY_PASS" \
+            --ks /tmp/release.jks \
+            --ks-pass "pass:oonofamily123" \
+            --ks-key-alias "oono-family" \
+            --key-pass "pass:oonofamily123" \
             --out "oono-family-v1.0.${{ github.run_number }}.apk" \
-            aligned.apk
+            /tmp/aligned.apk
           "$BUILD_TOOLS/apksigner" verify "oono-family-v1.0.${{ github.run_number }}.apk"
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: OOnO Family v1.0.${{ github.run_number }}
