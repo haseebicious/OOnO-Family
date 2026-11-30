@@ -1,0 +1,6 @@
+{
+  "name": "Uno Family",
+  "description": "Kid-friendly local Wi-Fi Classic UNO and UNO Flip card game for family Android tablets with zero chat or internet accounts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
