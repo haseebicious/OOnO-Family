@@ -1,0 +1,76 @@
+name: Build and Release APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Detect Gradle version
+        id: gradle_ver
+        run: |
+          if [ -f gradle/wrapper/gradle-wrapper.properties ]; then
+            VER=$(grep -oE 'gradle-[0-9]+\.[0-9]+(\.[0-9]+)?' gradle/wrapper/gradle-wrapper.properties | head -n 1 | sed 's/gradle-//')
+            echo "version=${VER:-current}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=current" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: ${{ steps.gradle_ver.outputs.version }}
+
+      - name: Prepare build files (ephemeral)
+        run: |
+          [ -f .env.example ] && [ ! -f .env ] && cp .env.example .env
+          sed -i '/signingConfigs\.getByName("debugConfig")/d' app/build.gradle.kts
+          sed -i -E "s/(versionCode[[:space:]]*=[[:space:]]*)[0-9]+/\1${{ github.run_number }}/" app/build.gradle.kts
+          sed -i -E "s/(versionName[[:space:]]*=[[:space:]]*\")[^\"]+/\11.0.${{ github.run_number }}/" app/build.gradle.kts
+
+      - name: Build release APK
+        run: gradle assembleRelease
+
+      - name: Align and sign APK
+        env:
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.SIGNING_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.SIGNING_KEY_PASS }}
+        run: |
+          printf '%s' "$KEYSTORE_B64" | tr -d '\n\r ' | base64 --decode > release.jks
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          RAW_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          test -n "$RAW_APK"
+          "$BUILD_TOOLS/zipalign" -p -f 4 "$RAW_APK" aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks release.jks \
+            --ks-pass "env:STORE_PASS" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --key-pass "env:KEY_PASS" \
+            --out "oono-family-v1.0.${{ github.run_number }}.apk" \
+            aligned.apk
+          "$BUILD_TOOLS/apksigner" verify "oono-family-v1.0.${{ github.run_number }}.apk"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: OOnO Family v1.0.${{ github.run_number }}
+          files: oono-family-v1.0.${{ github.run_number }}.apk
