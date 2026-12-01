@@ -36,10 +36,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
@@ -48,6 +52,7 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Forward
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -71,6 +76,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
@@ -87,8 +93,10 @@ import com.example.R
 import com.example.game.CardColor
 import com.example.game.CardSide
 import com.example.game.ClientGameSnapshot
+import com.example.game.EventType
 import com.example.game.GameMode
 import com.example.game.GamePhase
+import com.example.game.LastEvent
 import com.example.game.PlayerPublicState
 import com.example.game.isCardLegallyPlayable
 import com.example.ui.components.AvatarBadge
@@ -98,7 +106,6 @@ import com.example.ui.components.UnoCardFaceView
 import com.example.ui.components.cardAccentColor
 import com.example.ui.theme.FlipOrange
 import com.example.ui.theme.FlipPink
-import com.example.ui.theme.FlipPurple
 import com.example.ui.theme.FlipTeal
 import com.example.ui.theme.GoldStar
 import com.example.ui.theme.NavyDeep
@@ -113,6 +120,27 @@ import com.example.ui.theme.UnoYellow
 import com.example.viewmodel.SessionRole
 import com.example.viewmodel.UnoAppUiState
 import kotlinx.coroutines.delay
+
+/**
+ * Super-vivid highlight color used for active-color & Wild color-change callouts
+ * so kids and adults instantly spot the current color across the table.
+ */
+private fun superHighlightColor(color: CardColor): Color = when (color) {
+    CardColor.YELLOW -> Color(0xFFFFEB3B) // Super bright electric yellow
+    CardColor.RED -> Color(0xFFFF3D3D)
+    CardColor.GREEN -> Color(0xFF34D058)
+    CardColor.BLUE -> Color(0xFF29B6F6)
+    CardColor.PINK -> Color(0xFFFF2E9F)
+    CardColor.TEAL -> Color(0xFF1DE9B6)
+    CardColor.ORANGE -> Color(0xFFFF9100)
+    CardColor.PURPLE -> Color(0xFFA277FF)
+    CardColor.WILD -> GoldStar
+}
+
+private fun contrastTextFor(color: CardColor): Color = when (color) {
+    CardColor.YELLOW, CardColor.TEAL, CardColor.WILD -> NavyDeep
+    else -> Color.White
+}
 
 @Composable
 fun GameTableScreen(
@@ -148,6 +176,28 @@ fun GameTableScreen(
         label = "table_edge"
     )
 
+    val opponents = remember(snapshot.players, snapshot.myPlayerId) {
+        val myIdx = snapshot.players.indexOfFirst { it.player.id == snapshot.myPlayerId }
+        if (myIdx == -1) snapshot.players
+        else (1 until snapshot.players.size).map { offset ->
+            snapshot.players[(myIdx + offset) % snapshot.players.size]
+        }
+    }
+
+    val hasPlayableCard = remember(snapshot) {
+        snapshot.myHand.any { card ->
+            isCardLegallyPlayable(
+                card = card,
+                topDiscard = snapshot.topDiscard,
+                activeColor = snapshot.activeColor,
+                activeSide = snapshot.activeSide,
+                pendingDrawCount = snapshot.pendingDrawCount,
+                rules = snapshot.rules,
+                drawnCardIdToPlay = snapshot.drawnCardIdToPlay
+            )
+        }
+    }
+
     // Trigger dramatic Flip celebration banner whenever flipCount increments
     var showFlipFlash by remember { mutableStateOf(false) }
     LaunchedEffect(snapshot.flipCount) {
@@ -169,66 +219,104 @@ fun GameTableScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            val isCompactHeight = maxHeight < 620.dp
-            val isWide = maxWidth >= 700.dp
-            val centerCardWidth = when {
-                isCompactHeight -> 74.dp
-                isWide -> 108.dp
-                else -> 88.dp
-            }
-            val handCardWidth = when {
-                isCompactHeight -> 72.dp
-                isWide -> 96.dp
-                else -> 80.dp
-            }
+            val isShortLandscape = maxHeight < 520.dp
+            val isWide = maxWidth >= 680.dp
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = if (isWide) 24.dp else 12.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                // 1. Top Status Bar
-                TableTopBar(
-                    snapshot = snapshot,
-                    soundEnabled = uiState.profile.soundEnabled,
-                    onToggleSound = onToggleSound,
-                    onOpenRules = onOpenRules,
-                    onExitClick = { showLeaveDialog = true }
-                )
+            if (isShortLandscape) {
+                // Dedicated Horizontal Phone Layout:
+                // Row 1: Unified Top Bar (Mode + Inline Opponents + Icons)
+                // Row 2: Generous Center Play Arena (Draw + Discard + Super-Highlighted Event/Color Panel)
+                // Row 3: Side-by-side Turn/Action Panel + Scrollable Hand Dock
+                val centerCardWidth = (maxHeight * 0.21f).coerceIn(56.dp, 78.dp)
+                val handCardWidth = (maxHeight * 0.18f).coerceIn(52.dp, 68.dp)
 
-                // 2. Opponents Strip
-                val opponents = remember(snapshot.players, snapshot.myPlayerId) {
-                    val myIdx = snapshot.players.indexOfFirst { it.player.id == snapshot.myPlayerId }
-                    if (myIdx == -1) snapshot.players
-                    else (1 until snapshot.players.size).map { offset ->
-                        snapshot.players[(myIdx + offset) % snapshot.players.size]
-                    }
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    CompactLandscapeTopBar(
+                        snapshot = snapshot,
+                        opponents = opponents,
+                        soundEnabled = uiState.profile.soundEnabled,
+                        onCatchUno = onCatchUnoClick,
+                        onToggleSound = onToggleSound,
+                        onOpenRules = onOpenRules,
+                        onExitClick = { showLeaveDialog = true }
+                    )
+
+                    CenterPlayArena(
+                        snapshot = snapshot,
+                        cardWidth = centerCardWidth,
+                        hasPlayableCard = hasPlayableCard,
+                        isShortLandscape = true,
+                        onDrawClick = onDrawClick,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    CompactLandscapeHandRow(
+                        snapshot = snapshot,
+                        cardWidth = handCardWidth,
+                        hasPlayableCard = hasPlayableCard,
+                        onCardClick = onCardClick,
+                        onPassClick = onPassClick,
+                        onCallUnoClick = onCallUnoClick
+                    )
                 }
-                OpponentsRow(
-                    opponents = opponents,
-                    currentTurnPlayerId = snapshot.currentTurnPlayerId,
-                    mode = snapshot.mode,
-                    activeSide = snapshot.activeSide,
-                    onCatchUno = onCatchUnoClick
-                )
+            } else {
+                // Portrait Phone & Tablet Layout
+                val centerCardWidth = when {
+                    isWide -> (maxHeight * 0.145f).coerceIn(90.dp, 114.dp)
+                    else -> (maxHeight * 0.125f).coerceIn(76.dp, 96.dp)
+                }
+                val handCardWidth = when {
+                    isWide -> (maxHeight * 0.125f).coerceIn(82.dp, 102.dp)
+                    else -> (maxWidth * 0.195f).coerceIn(68.dp, 86.dp)
+                }
 
-                // 3. Center Table Arena (Draw Pile + Discard Pile + Active Color + Event Toast)
-                CenterPlayArena(
-                    snapshot = snapshot,
-                    cardWidth = centerCardWidth,
-                    onDrawClick = onDrawClick,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = if (isWide) 24.dp else 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TableTopBar(
+                        snapshot = snapshot,
+                        isWide = isWide,
+                        soundEnabled = uiState.profile.soundEnabled,
+                        onToggleSound = onToggleSound,
+                        onOpenRules = onOpenRules,
+                        onExitClick = { showLeaveDialog = true }
+                    )
 
-                // 4. Local Player Action Bar & Card Hand Dock
-                PlayerHandDock(
-                    snapshot = snapshot,
-                    cardWidth = handCardWidth,
-                    onCardClick = onCardClick,
-                    onPassClick = onPassClick,
-                    onCallUnoClick = onCallUnoClick
-                )
+                    OpponentsRow(
+                        opponents = opponents,
+                        currentTurnPlayerId = snapshot.currentTurnPlayerId,
+                        mode = snapshot.mode,
+                        activeSide = snapshot.activeSide,
+                        isWide = isWide,
+                        onCatchUno = onCatchUnoClick
+                    )
+
+                    CenterPlayArena(
+                        snapshot = snapshot,
+                        cardWidth = centerCardWidth,
+                        hasPlayableCard = hasPlayableCard,
+                        isShortLandscape = false,
+                        onDrawClick = onDrawClick,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    PlayerHandDock(
+                        snapshot = snapshot,
+                        cardWidth = handCardWidth,
+                        hasPlayableCard = hasPlayableCard,
+                        onCardClick = onCardClick,
+                        onPassClick = onPassClick,
+                        onCallUnoClick = onCallUnoClick
+                    )
+                }
             }
         }
 
@@ -246,19 +334,19 @@ fun GameTableScreen(
                 shadowElevation = 18.dp
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 36.dp, vertical = 24.dp),
+                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
                         tint = if (isDarkSide) FlipTeal else FlipOrange,
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(40.dp)
                     )
                     Text(
                         text = if (isDarkSide) "FLIPPED TO DARK SIDE!" else "FLIPPED TO LIGHT SIDE!",
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = MaterialTheme.typography.headlineMedium,
                         color = if (isDarkSide) FlipTeal else NavyDeep,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center
@@ -333,8 +421,179 @@ fun GameTableScreen(
 }
 
 @Composable
+private fun CompactLandscapeTopBar(
+    snapshot: ClientGameSnapshot,
+    opponents: List<PlayerPublicState>,
+    soundEnabled: Boolean,
+    onCatchUno: (String) -> Unit,
+    onToggleSound: () -> Unit,
+    onOpenRules: () -> Unit,
+    onExitClick: () -> Unit
+) {
+    val isDarkSide = snapshot.activeSide == CardSide.DARK
+    val activeRingColor = if (isDarkSide) FlipTeal else GoldStar
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(snapshot.currentTurnPlayerId, opponents.size) {
+        val idx = opponents.indexOfFirst { it.player.id == snapshot.currentTurnPlayerId }
+        if (idx >= 0) {
+            listState.animateScrollToItem(idx)
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Mode & Direction Pill
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (isDarkSide) FlipPink else UnoRed,
+            shadowElevation = 2.dp
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = if (snapshot.mode == GameMode.FLIP) {
+                        if (isDarkSide) "FLIP DARK" else "FLIP"
+                    } else "UNO",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+                Icon(
+                    imageVector = if (snapshot.direction >= 0) Icons.Rounded.Refresh else Icons.Rounded.Replay,
+                    contentDescription = if (snapshot.direction >= 0) "Clockwise" else "Reverse",
+                    tint = GoldStar,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        // Inline Opponents Strip
+        LazyRow(
+            state = listState,
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items(opponents, key = { it.player.id }) { opponent ->
+                val isTheirTurn = opponent.player.id == snapshot.currentTurnPlayerId
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (isTheirTurn) Color.White.copy(alpha = 0.26f) else Color.Black.copy(alpha = 0.24f),
+                    border = BorderStroke(
+                        width = if (isTheirTurn) 2.dp else 1.dp,
+                        color = if (isTheirTurn) activeRingColor else Color.White.copy(alpha = 0.2f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AvatarBadge(
+                            avatarId = opponent.player.avatarId,
+                            size = 28.dp,
+                            ringColor = if (isTheirTurn) activeRingColor else Color.White,
+                            ringWidth = if (isTheirTurn) 2.dp else 1.dp
+                        )
+                        Text(
+                            text = opponent.player.name,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 84.dp)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (opponent.cardCount == 1) GoldStar else Color.White.copy(alpha = 0.2f)
+                        ) {
+                            Text(
+                                text = if (opponent.cardCount == 1 && opponent.calledUno) "UNO!" else "${opponent.cardCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (opponent.cardCount == 1) NavyDeep else Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (opponent.canBeCaught) {
+                            Surface(
+                                onClick = { onCatchUno(opponent.player.id) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = UnoRed,
+                                modifier = Modifier.testTag("catch_uno_${opponent.player.id}")
+                            ) {
+                                Text(
+                                    text = "+2!",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Utility Icons
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            SmallTableIconButton(
+                onClick = onOpenRules,
+                testTag = "game_rules_button"
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = "How to play", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            SmallTableIconButton(
+                onClick = onToggleSound,
+                testTag = "game_sound_toggle"
+            ) {
+                Icon(
+                    imageVector = if (soundEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                    contentDescription = "Toggle sound",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            SmallTableIconButton(
+                onClick = onExitClick,
+                testTag = "game_exit_button"
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.ExitToApp, contentDescription = "Leave game", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmallTableIconButton(
+    onClick: () -> Unit,
+    testTag: String,
+    content: @Composable () -> Unit
+) {
+    Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.16f)) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .size(36.dp)
+                .testTag(testTag),
+            content = content
+        )
+    }
+}
+
+@Composable
 private fun TableTopBar(
     snapshot: ClientGameSnapshot,
+    isWide: Boolean,
     soundEnabled: Boolean,
     onToggleSound: () -> Unit,
     onOpenRules: () -> Unit,
@@ -381,7 +640,7 @@ private fun TableTopBar(
                 }
             }
 
-            // Direction Indicator Pill
+            // Friendly Direction Indicator Pill
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = Color.White.copy(alpha = 0.16f)
@@ -398,7 +657,11 @@ private fun TableTopBar(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = if (snapshot.direction >= 0) "CW" else "CCW",
+                        text = if (isWide) {
+                            if (snapshot.direction >= 0) "Clockwise" else "Reverse"
+                        } else {
+                            if (snapshot.direction >= 0) "→" else "←"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White
                     )
@@ -411,7 +674,7 @@ private fun TableTopBar(
                 IconButton(
                     onClick = onOpenRules,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(42.dp)
                         .testTag("game_rules_button")
                 ) {
                     Icon(
@@ -425,7 +688,7 @@ private fun TableTopBar(
                 IconButton(
                     onClick = onToggleSound,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(42.dp)
                         .testTag("game_sound_toggle")
                 ) {
                     Icon(
@@ -443,7 +706,7 @@ private fun TableTopBar(
                 IconButton(
                     onClick = onExitClick,
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(42.dp)
                         .testTag("game_exit_button")
                 ) {
                     Icon(
@@ -463,9 +726,116 @@ private fun OpponentsRow(
     currentTurnPlayerId: String,
     mode: GameMode,
     activeSide: CardSide,
+    isWide: Boolean,
     onCatchUno: (String) -> Unit
 ) {
+    val isDark = activeSide == CardSide.DARK
+    val activeRingColor = if (isDark) FlipTeal else GoldStar
+
+    // On portrait phones with 2-3 opponents, fit ALL opponents visibly on screen side-by-side!
+    if (!isWide && opponents.size in 2..3) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            opponents.forEach { opponent ->
+                val isTheirTurn = opponent.player.id == currentTurnPlayerId
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (isTheirTurn) Color.White.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.22f),
+                    border = BorderStroke(
+                        width = if (isTheirTurn) 2.5.dp else 1.dp,
+                        color = if (isTheirTurn) activeRingColor else Color.White.copy(alpha = 0.2f)
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            AvatarBadge(
+                                avatarId = opponent.player.avatarId,
+                                size = 30.dp,
+                                ringColor = if (isTheirTurn) activeRingColor else Color.White,
+                                ringWidth = if (isTheirTurn) 2.5.dp else 1.5.dp
+                            )
+                            Text(
+                                text = opponent.player.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color.White.copy(alpha = 0.18f)
+                            ) {
+                                Text(
+                                    text = "${opponent.cardCount} cards",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (opponent.cardCount == 1 && opponent.calledUno) {
+                                Surface(shape = RoundedCornerShape(8.dp), color = GoldStar) {
+                                    Text(
+                                        text = "UNO!",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = NavyDeep,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (opponent.canBeCaught) {
+                            Surface(
+                                onClick = { onCatchUno(opponent.player.id) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = UnoRed,
+                                modifier = Modifier.testTag("catch_uno_${opponent.player.id}")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.game_catch_uno),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    // Wide screens or 4-5 opponents: auto-scrolling LazyRow
+    val listState = rememberLazyListState()
+    LaunchedEffect(currentTurnPlayerId, opponents.size) {
+        val idx = opponents.indexOfFirst { it.player.id == currentTurnPlayerId }
+        if (idx >= 0) {
+            listState.animateScrollToItem(idx)
+        }
+    }
+
     LazyRow(
+        state = listState,
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
@@ -474,9 +844,6 @@ private fun OpponentsRow(
     ) {
         items(opponents, key = { it.player.id }) { opponent ->
             val isTheirTurn = opponent.player.id == currentTurnPlayerId
-            val isDark = activeSide == CardSide.DARK
-            val activeRingColor = if (isDark) FlipTeal else GoldStar
-
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = if (isTheirTurn) {
@@ -525,10 +892,7 @@ private fun OpponentsRow(
                                 )
                             }
                             if (opponent.cardCount == 1 && opponent.calledUno) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = GoldStar
-                                ) {
+                                Surface(shape = RoundedCornerShape(8.dp), color = GoldStar) {
                                     Text(
                                         text = "UNO!",
                                         style = MaterialTheme.typography.labelSmall,
@@ -541,7 +905,6 @@ private fun OpponentsRow(
                         }
                     }
 
-                    // Catch Button when an opponent forgot to shout UNO!
                     if (opponent.canBeCaught) {
                         Button(
                             onClick = { onCatchUno(opponent.player.id) },
@@ -558,7 +921,6 @@ private fun OpponentsRow(
                             )
                         }
                     } else if (opponent.cardCount > 0) {
-                        // Mini stacked card indicator
                         Box(modifier = Modifier.width(26.dp).height(34.dp)) {
                             val shown = opponent.cardCount.coerceAtMost(3)
                             for (i in 0 until shown) {
@@ -579,29 +941,120 @@ private fun OpponentsRow(
 }
 
 @Composable
-private fun CenterPlayArena(
-    snapshot: ClientGameSnapshot,
-    cardWidth: Dp,
-    onDrawClick: () -> Unit,
+private fun EventCalloutBanner(
+    event: LastEvent,
+    compact: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val isDark = snapshot.activeSide == CardSide.DARK
-    val hasPlayableCard = remember(snapshot) {
-        snapshot.myHand.any { card ->
-            isCardLegallyPlayable(
-                card = card,
-                topDiscard = snapshot.topDiscard,
-                activeColor = snapshot.activeColor,
-                activeSide = snapshot.activeSide,
-                pendingDrawCount = snapshot.pendingDrawCount,
-                rules = snapshot.rules,
-                drawnCardIdToPlay = snapshot.drawnCardIdToPlay
+    val highlight = event.highlightColor
+    val isColorChange = highlight != null && (
+        event.type == EventType.COLOR_CHANGE ||
+            event.type == EventType.WILD_DRAW_COLOR ||
+            event.type == EventType.FLIP_TO_DARK ||
+            event.type == EventType.FLIP_TO_LIGHT
+        )
+
+    val pulseTransition = rememberInfiniteTransition(label = "color_banner_pulse")
+    val pulseScale by pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = if (isColorChange) 1.04f else 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(550),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "banner_scale"
+    )
+
+    if (isColorChange && highlight != null) {
+        val superColor = superHighlightColor(highlight)
+        val badgeTextColor = contrastTextFor(highlight)
+        // Super-obvious glowing color-framed banner + radiant color pill!
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = superColor.copy(alpha = 0.24f),
+            border = BorderStroke(3.dp, superColor),
+            shadowElevation = 10.dp,
+            modifier = modifier
+                .scale(pulseScale)
+                .shadow(12.dp, RoundedCornerShape(22.dp), ambientColor = superColor, spotColor = superColor)
+        ) {
+            Row(
+                modifier = Modifier.padding(
+                    horizontal = if (compact) 12.dp else 14.dp,
+                    vertical = if (compact) 6.dp else 8.dp
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Palette,
+                    contentDescription = null,
+                    tint = superColor,
+                    modifier = Modifier.size(if (compact) 18.dp else 22.dp)
+                )
+                Text(
+                    text = event.message,
+                    style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = if (compact) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                // Super-bright highlighted color chip right inside the banner
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = superColor,
+                    border = BorderStroke(2.dp, Color.White),
+                    shadowElevation = 4.dp
+                ) {
+                    Text(
+                        text = highlight.displayName().uppercase(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = badgeTextColor,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color.Black.copy(alpha = 0.36f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+            modifier = modifier
+        ) {
+            Text(
+                text = event.message,
+                style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodyMedium,
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = if (compact) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
             )
         }
     }
+}
+
+@Composable
+private fun CenterPlayArena(
+    snapshot: ClientGameSnapshot,
+    cardWidth: Dp,
+    hasPlayableCard: Boolean,
+    isShortLandscape: Boolean,
+    onDrawClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val shouldHighlightDraw = snapshot.isMyTurn &&
         snapshot.drawnCardIdToPlay == null &&
         (!hasPlayableCard || snapshot.pendingDrawCount > 0)
+
+    val topIsWild = snapshot.topDiscard?.faceFor(snapshot.activeSide)?.value?.isWild() == true
+    val activeSuperColor = superHighlightColor(snapshot.activeColor)
+    val activeTextColor = contrastTextFor(snapshot.activeColor)
 
     val orbitTransition = rememberInfiniteTransition(label = "orbit")
     val orbitAngle by orbitTransition.animateFloat(
@@ -622,44 +1075,118 @@ private fun CenterPlayArena(
         ),
         label = "draw_pulse"
     )
+    val wildHaloPulse by orbitTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(700),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "wild_halo_pulse"
+    )
 
+    if (isShortLandscape) {
+        // Horizontal Phone Arena: Draw + Discard in center, with Active Color & Event Banner beside them!
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally)
+        ) {
+            // Draw & Discard Piles side by side
+            Box(contentAlignment = Alignment.Center) {
+                Canvas(
+                    modifier = Modifier
+                        .size(cardWidth * 2.85f, cardWidth * 1.75f)
+                        .rotate(orbitAngle * 0.08f)
+                ) {
+                    drawOval(
+                        color = activeSuperColor.copy(alpha = if (topIsWild) 0.75f else 0.45f),
+                        style = Stroke(
+                            width = (if (topIsWild) 4.dp else 3.dp).toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(22f, 14f), 0f)
+                        )
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(22.dp)
+                ) {
+                    DrawPileColumn(
+                        snapshot = snapshot,
+                        cardWidth = cardWidth,
+                        shouldHighlightDraw = shouldHighlightDraw,
+                        drawPulse = drawPulse,
+                        compact = true,
+                        onDrawClick = onDrawClick
+                    )
+
+                    DiscardPileColumn(
+                        snapshot = snapshot,
+                        cardWidth = cardWidth,
+                        topIsWild = topIsWild,
+                        activeSuperColor = activeSuperColor,
+                        activeTextColor = activeTextColor,
+                        wildHaloPulse = wildHaloPulse,
+                        compact = true
+                    )
+                }
+            }
+
+            // Right side status column: Event Callout + Active Color Swatch Card
+            Column(
+                modifier = Modifier.widthIn(min = 160.dp, max = 270.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                snapshot.lastEvent?.let { ev ->
+                    EventCalloutBanner(
+                        event = ev,
+                        compact = true
+                    )
+                }
+
+                // Clear Active Color Pill so kids always see the color to match
+                ActiveColorPill(
+                    color = snapshot.activeColor,
+                    superColor = activeSuperColor,
+                    textColor = activeTextColor,
+                    emphasized = topIsWild
+                )
+            }
+        }
+        return
+    }
+
+    // Portrait Phone & Tablet Arena
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        // Event Toast Banner
         snapshot.lastEvent?.let { ev ->
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = Color.Black.copy(alpha = 0.34f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-                modifier = Modifier.padding(bottom = 10.dp)
-            ) {
-                Text(
-                    text = ev.message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                )
-            }
+            EventCalloutBanner(
+                event = ev,
+                compact = false,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+            )
         }
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         Box(contentAlignment = Alignment.Center) {
             // Subtle Rotating Orbit Ring indicating direction & active color
-            val ringColor = cardAccentColor(snapshot.activeColor)
             Canvas(
                 modifier = Modifier
-                    .size(cardWidth * 2.95f, cardWidth * 1.95f)
+                    .size(cardWidth * 3.05f, cardWidth * 1.98f)
                     .rotate(orbitAngle * 0.08f)
             ) {
                 drawOval(
-                    color = ringColor.copy(alpha = 0.45f),
+                    color = activeSuperColor.copy(alpha = if (topIsWild) 0.85f else 0.48f),
                     style = Stroke(
-                        width = 3.dp.toPx(),
+                        width = (if (topIsWild) 4.5.dp else 3.dp).toPx(),
                         pathEffect = PathEffect.dashPathEffect(floatArrayOf(24f, 16f), 0f)
                     )
                 )
@@ -667,105 +1194,195 @@ private fun CenterPlayArena(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(28.dp)
+                horizontalArrangement = Arrangement.spacedBy(26.dp)
             ) {
-                // Draw Pile
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier
-                            .scale(if (shouldHighlightDraw) drawPulse else 1f)
-                            .testTag("draw_pile_button")
-                    ) {
-                        // Stacked deck illusion
-                        UnoCardBackView(
-                            mode = snapshot.mode,
-                            side = snapshot.activeSide,
-                            width = cardWidth,
-                            modifier = Modifier.offset(x = (-4).dp, y = 4.dp)
-                        )
-                        UnoCardBackView(
-                            mode = snapshot.mode,
-                            side = snapshot.activeSide,
-                            width = cardWidth,
-                            badgeText = if (snapshot.pendingDrawCount > 0) {
-                                "+${snapshot.pendingDrawCount}"
-                            } else null,
-                            onClick = if (snapshot.isMyTurn && snapshot.drawnCardIdToPlay == null) {
-                                onDrawClick
-                            } else null,
-                            modifier = Modifier.border(
-                                width = if (shouldHighlightDraw) 3.5.dp else 0.dp,
-                                color = if (shouldHighlightDraw) {
-                                    if (snapshot.pendingDrawCount > 0) UnoRed else GoldStar
-                                } else Color.Transparent,
-                                shape = RoundedCornerShape(cardWidth * 0.14f)
-                            )
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (snapshot.pendingDrawCount > 0 && snapshot.isMyTurn) {
-                            UnoRed
-                        } else {
-                            Color.Black.copy(alpha = 0.35f)
-                        }
-                    ) {
-                        Text(
-                            text = if (snapshot.pendingDrawCount > 0 && snapshot.isMyTurn) {
-                                "Tap to Draw +${snapshot.pendingDrawCount}"
-                            } else {
-                                "Deck (${snapshot.drawPileCount})"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                        )
-                    }
-                }
+                DrawPileColumn(
+                    snapshot = snapshot,
+                    cardWidth = cardWidth,
+                    shouldHighlightDraw = shouldHighlightDraw,
+                    drawPulse = drawPulse,
+                    compact = false,
+                    onDrawClick = onDrawClick
+                )
 
-                // Discard Pile + Active Color Orb
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(contentAlignment = Alignment.Center) {
-                        val discards = snapshot.recentDiscards
-                        val angles = listOf(-9f, 7f, 0f)
-                        discards.forEachIndexed { idx, card ->
-                            val angle = angles.getOrElse(idx + (3 - discards.size)) { 0f }
-                            UnoCardFaceView(
-                                face = card.faceFor(snapshot.activeSide),
-                                side = snapshot.activeSide,
-                                width = cardWidth,
-                                modifier = Modifier.rotate(angle)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    // Active Color Badge
-                    val activeAccent = cardAccentColor(snapshot.activeColor)
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = activeAccent,
-                        border = BorderStroke(2.dp, Color.White),
-                        shadowElevation = 4.dp
-                    ) {
-                        Text(
-                            text = snapshot.activeColor.displayName(),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (snapshot.activeColor == CardColor.YELLOW) NavyDeep else Color.White,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
-                        )
-                    }
-                }
+                DiscardPileColumn(
+                    snapshot = snapshot,
+                    cardWidth = cardWidth,
+                    topIsWild = topIsWild,
+                    activeSuperColor = activeSuperColor,
+                    activeTextColor = activeTextColor,
+                    wildHaloPulse = wildHaloPulse,
+                    compact = false
+                )
             }
         }
     }
 }
 
 @Composable
-private fun PlayerHandDock(
+private fun DrawPileColumn(
     snapshot: ClientGameSnapshot,
     cardWidth: Dp,
+    shouldHighlightDraw: Boolean,
+    drawPulse: Float,
+    compact: Boolean,
+    onDrawClick: () -> Unit
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier
+                .scale(if (shouldHighlightDraw) drawPulse else 1f)
+                .testTag("draw_pile_button")
+        ) {
+            UnoCardBackView(
+                mode = snapshot.mode,
+                side = snapshot.activeSide,
+                width = cardWidth,
+                modifier = Modifier.offset(x = (-4).dp, y = 4.dp)
+            )
+            UnoCardBackView(
+                mode = snapshot.mode,
+                side = snapshot.activeSide,
+                width = cardWidth,
+                badgeText = if (snapshot.pendingDrawCount > 0) {
+                    "+${snapshot.pendingDrawCount}"
+                } else null,
+                onClick = if (snapshot.isMyTurn && snapshot.drawnCardIdToPlay == null) {
+                    onDrawClick
+                } else null,
+                modifier = Modifier.border(
+                    width = if (shouldHighlightDraw) 3.5.dp else 0.dp,
+                    color = if (shouldHighlightDraw) {
+                        if (snapshot.pendingDrawCount > 0) UnoRed else GoldStar
+                    } else Color.Transparent,
+                    shape = RoundedCornerShape(cardWidth * 0.14f)
+                )
+            )
+        }
+        Spacer(modifier = Modifier.height(if (compact) 4.dp else 8.dp))
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (snapshot.pendingDrawCount > 0 && snapshot.isMyTurn) {
+                UnoRed
+            } else if (shouldHighlightDraw) {
+                GoldStar
+            } else {
+                Color.Black.copy(alpha = 0.35f)
+            }
+        ) {
+            Text(
+                text = when {
+                    snapshot.pendingDrawCount > 0 && snapshot.isMyTurn -> "Draw +${snapshot.pendingDrawCount}"
+                    shouldHighlightDraw -> "Tap to Draw (${snapshot.drawPileCount})"
+                    else -> "Deck (${snapshot.drawPileCount})"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (shouldHighlightDraw && snapshot.pendingDrawCount == 0) NavyDeep else Color.White,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DiscardPileColumn(
+    snapshot: ClientGameSnapshot,
+    cardWidth: Dp,
+    topIsWild: Boolean,
+    activeSuperColor: Color,
+    activeTextColor: Color,
+    wildHaloPulse: Float,
+    compact: Boolean
+) {
+    val cardHeight = cardWidth * 1.46f
+    val cardCorner = cardWidth * 0.14f
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(contentAlignment = Alignment.Center) {
+            // Radiant glowing halo around Wild cards so the active chosen color is unmistakable!
+            if (topIsWild) {
+                Box(
+                    modifier = Modifier
+                        .size(width = cardWidth + 14.dp, height = cardHeight + 14.dp)
+                        .scale(wildHaloPulse)
+                        .clip(RoundedCornerShape(cardCorner + 5.dp))
+                        .background(activeSuperColor.copy(alpha = 0.32f))
+                        .border(
+                            width = 4.dp,
+                            color = activeSuperColor,
+                            shape = RoundedCornerShape(cardCorner + 5.dp)
+                        )
+                )
+            }
+
+            val discards = snapshot.recentDiscards
+            val angles = listOf(-9f, 7f, 0f)
+            discards.forEachIndexed { idx, card ->
+                val angle = angles.getOrElse(idx + (3 - discards.size)) { 0f }
+                UnoCardFaceView(
+                    face = card.faceFor(snapshot.activeSide),
+                    side = snapshot.activeSide,
+                    width = cardWidth,
+                    modifier = Modifier.rotate(angle)
+                )
+            }
+        }
+        if (!compact) {
+            Spacer(modifier = Modifier.height(8.dp))
+            ActiveColorPill(
+                color = snapshot.activeColor,
+                superColor = activeSuperColor,
+                textColor = activeTextColor,
+                emphasized = topIsWild
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActiveColorPill(
+    color: CardColor,
+    superColor: Color,
+    textColor: Color,
+    emphasized: Boolean
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (emphasized) superColor else cardAccentColor(color),
+        border = BorderStroke(if (emphasized) 3.dp else 2.dp, Color.White),
+        shadowElevation = if (emphasized) 8.dp else 4.dp,
+        modifier = if (emphasized) {
+            Modifier.shadow(10.dp, RoundedCornerShape(16.dp), ambientColor = superColor, spotColor = superColor)
+        } else Modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(11.dp)
+                    .clip(CircleShape)
+                    .background(textColor)
+                    .border(1.5.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+            )
+            Text(
+                text = if (emphasized) "MATCH ${color.displayName().uppercase()}" else color.displayName(),
+                style = MaterialTheme.typography.labelMedium,
+                color = textColor,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactLandscapeHandRow(
+    snapshot: ClientGameSnapshot,
+    cardWidth: Dp,
+    hasPlayableCard: Boolean,
     onCardClick: (String) -> Unit,
     onPassClick: () -> Unit,
     onCallUnoClick: () -> Unit
@@ -780,11 +1397,130 @@ private fun PlayerHandDock(
         myState?.calledUno == false
     val canPass = snapshot.isMyTurn && snapshot.drawnCardIdToPlay != null
 
+    val turnHint = buildTurnHint(snapshot, hasPlayableCard, canPass, currentTurnName)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Left Turn / Actions Column
+        Column(
+            modifier = Modifier.widthIn(min = 132.dp, max = 166.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = if (snapshot.isMyTurn) {
+                    if (isDark) FlipTeal else GoldStar
+                } else {
+                    Color.Black.copy(alpha = 0.34f)
+                },
+                shadowElevation = if (snapshot.isMyTurn) 4.dp else 0.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    myState?.let {
+                        AvatarBadge(avatarId = it.player.avatarId, size = 24.dp, ringWidth = 1.5.dp)
+                    }
+                    Column {
+                        Text(
+                            text = if (snapshot.isMyTurn) "Your Turn!" else "$currentTurnName's turn",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (snapshot.isMyTurn) NavyDeep else Color.White,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (snapshot.isMyTurn) {
+                            Text(
+                                text = turnHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NavyDeep.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (canPass) {
+                Button(
+                    onClick = onPassClick,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = UnoBlue),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pass_turn_button")
+                ) {
+                    Icon(Icons.Rounded.Forward, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.game_pass_turn), style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            if (canCallUno) {
+                Button(
+                    onClick = onCallUnoClick,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = UnoRed, contentColor = GoldStar),
+                    border = BorderStroke(2.dp, GoldStar),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("call_uno_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.game_call_uno),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        // Right Scrollable Card Hand Dock
+        HandCardsContainer(
+            snapshot = snapshot,
+            cardWidth = cardWidth,
+            compact = true,
+            onCardClick = onCardClick,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun PlayerHandDock(
+    snapshot: ClientGameSnapshot,
+    cardWidth: Dp,
+    hasPlayableCard: Boolean,
+    onCardClick: (String) -> Unit,
+    onPassClick: () -> Unit,
+    onCallUnoClick: () -> Unit
+) {
+    val isDark = snapshot.activeSide == CardSide.DARK
+    val currentTurnName = snapshot.players
+        .firstOrNull { it.player.id == snapshot.currentTurnPlayerId }
+        ?.player?.name ?: "Player"
+    val myState = snapshot.myPublicState
+    val canCallUno = snapshot.phase == GamePhase.PLAYING &&
+        snapshot.myHand.size in 1..2 &&
+        myState?.calledUno == false
+    val canPass = snapshot.isMyTurn && snapshot.drawnCardIdToPlay != null
+    val turnHint = buildTurnHint(snapshot, hasPlayableCard, canPass, currentTurnName)
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Turn Indicator & Contextual Action Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -797,10 +1533,11 @@ private fun PlayerHandDock(
                 } else {
                     Color.Black.copy(alpha = 0.30f)
                 },
-                shadowElevation = if (snapshot.isMyTurn) 6.dp else 0.dp
+                shadowElevation = if (snapshot.isMyTurn) 6.dp else 0.dp,
+                modifier = Modifier.weight(1f, fill = false)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -811,20 +1548,35 @@ private fun PlayerHandDock(
                             ringWidth = 1.5.dp
                         )
                     }
-                    Text(
-                        text = if (snapshot.isMyTurn) {
-                            if (canPass) "Play drawn card or Pass" else stringResource(R.string.game_your_turn)
-                        } else {
-                            "$currentTurnName's turn…"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (snapshot.isMyTurn) NavyDeep else Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Column {
+                        Text(
+                            text = if (snapshot.isMyTurn) {
+                                stringResource(R.string.game_your_turn)
+                            } else {
+                                "$currentTurnName's turn…"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (snapshot.isMyTurn) NavyDeep else Color.White,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (snapshot.isMyTurn) {
+                            Text(
+                                text = turnHint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NavyDeep.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (canPass) {
                     Button(
                         onClick = onPassClick,
@@ -860,61 +1612,98 @@ private fun PlayerHandDock(
             }
         }
 
-        // Scrollable Hand of Cards
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = Color.Black.copy(alpha = 0.22f),
-            border = BorderStroke(
-                width = if (snapshot.isMyTurn) 2.dp else 1.dp,
-                color = if (snapshot.isMyTurn) {
-                    (if (isDark) FlipTeal else GoldStar).copy(alpha = 0.8f)
-                } else {
-                    Color.White.copy(alpha = 0.14f)
-                }
-            ),
+        HandCardsContainer(
+            snapshot = snapshot,
+            cardWidth = cardWidth,
+            compact = false,
+            onCardClick = onCardClick,
             modifier = Modifier.fillMaxWidth()
-        ) {
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 10.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy((-14).dp, Alignment.CenterHorizontally)
-            ) {
-                items(snapshot.myHand, key = { it.id }) { card ->
-                    val playable = snapshot.isMyTurn && isCardLegallyPlayable(
-                        card = card,
-                        topDiscard = snapshot.topDiscard,
-                        activeColor = snapshot.activeColor,
-                        activeSide = snapshot.activeSide,
-                        pendingDrawCount = snapshot.pendingDrawCount,
-                        rules = snapshot.rules,
-                        drawnCardIdToPlay = snapshot.drawnCardIdToPlay
-                    )
-                    val liftOffset by animateDpAsState(
-                        targetValue = if (playable) (-12).dp else 0.dp,
-                        animationSpec = spring(dampingRatio = 0.65f),
-                        label = "card_lift"
-                    )
+        )
+    }
+}
 
-                    UnoCardFaceView(
-                        face = card.faceFor(snapshot.activeSide),
-                        side = snapshot.activeSide,
-                        width = cardWidth,
-                        highlighted = playable,
-                        dimmed = snapshot.isMyTurn && !playable,
-                        onClick = if (playable) {
-                            { onCardClick(card.id) }
-                        } else null,
-                        modifier = Modifier
-                            .padding(top = 12.dp)
-                            .offset(y = liftOffset)
-                            .testTag("hand_card_${card.id}")
-                    )
-                }
+@Composable
+private fun HandCardsContainer(
+    snapshot: ClientGameSnapshot,
+    cardWidth: Dp,
+    compact: Boolean,
+    onCardClick: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = snapshot.activeSide == CardSide.DARK
+    val cardSpacing = when {
+        snapshot.myHand.size <= 5 -> 6.dp
+        snapshot.myHand.size <= 7 -> 0.dp
+        else -> (-8).dp
+    }
+
+    Surface(
+        shape = RoundedCornerShape(if (compact) 18.dp else 24.dp),
+        color = Color.Black.copy(alpha = 0.22f),
+        border = BorderStroke(
+            width = if (snapshot.isMyTurn) 2.dp else 1.dp,
+            color = if (snapshot.isMyTurn) {
+                (if (isDark) FlipTeal else GoldStar).copy(alpha = 0.85f)
+            } else {
+                Color.White.copy(alpha = 0.14f)
+            }
+        ),
+        modifier = modifier
+    ) {
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = if (compact) 6.dp else 10.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(cardSpacing, Alignment.CenterHorizontally)
+        ) {
+            items(snapshot.myHand, key = { it.id }) { card ->
+                val playable = snapshot.isMyTurn && isCardLegallyPlayable(
+                    card = card,
+                    topDiscard = snapshot.topDiscard,
+                    activeColor = snapshot.activeColor,
+                    activeSide = snapshot.activeSide,
+                    pendingDrawCount = snapshot.pendingDrawCount,
+                    rules = snapshot.rules,
+                    drawnCardIdToPlay = snapshot.drawnCardIdToPlay
+                )
+                val liftOffset by animateDpAsState(
+                    targetValue = if (playable) (if (compact) (-8).dp else (-12).dp) else 0.dp,
+                    animationSpec = spring(dampingRatio = 0.65f),
+                    label = "card_lift"
+                )
+
+                UnoCardFaceView(
+                    face = card.faceFor(snapshot.activeSide),
+                    side = snapshot.activeSide,
+                    width = cardWidth,
+                    highlighted = playable,
+                    dimmed = snapshot.isMyTurn && !playable,
+                    onClick = if (playable) {
+                        { onCardClick(card.id) }
+                    } else null,
+                    modifier = Modifier
+                        .padding(top = if (compact) 8.dp else 14.dp, bottom = 2.dp)
+                        .offset(y = liftOffset)
+                        .testTag("hand_card_${card.id}")
+                )
             }
         }
     }
+}
+
+private fun buildTurnHint(
+    snapshot: ClientGameSnapshot,
+    hasPlayableCard: Boolean,
+    canPass: Boolean,
+    currentTurnName: String
+): String = when {
+    !snapshot.isMyTurn -> "$currentTurnName's turn…"
+    canPass -> "Play drawn card or Pass"
+    snapshot.pendingDrawCount > 0 && hasPlayableCard -> "Stack +${snapshot.pendingDrawCount} or Tap Deck!"
+    snapshot.pendingDrawCount > 0 -> "Tap Deck to Draw +${snapshot.pendingDrawCount}!"
+    !hasPlayableCard -> "No match — Tap Deck to Draw!"
+    else -> "Tap a glowing card!"
 }
 
 @Composable
@@ -972,7 +1761,7 @@ private fun ColorChoiceTile(
     onPick: (CardColor) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = cardAccentColor(color)
+    val accent = superHighlightColor(color)
     Surface(
         onClick = { onPick(color) },
         shape = RoundedCornerShape(20.dp),
@@ -987,7 +1776,7 @@ private fun ColorChoiceTile(
             Text(
                 text = color.displayName(),
                 style = MaterialTheme.typography.titleLarge,
-                color = if (color == CardColor.YELLOW) NavyDeep else Color.White,
+                color = contrastTextFor(color),
                 fontWeight = FontWeight.Bold
             )
         }
@@ -1021,40 +1810,42 @@ private fun VictoryOverlay(
             shadowElevation = 20.dp,
             modifier = Modifier
                 .fillMaxWidth(0.88f)
+                .widthIn(max = 520.dp)
                 .padding(16.dp)
         ) {
             Column(
-                modifier = Modifier.padding(26.dp),
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.EmojiEvents,
                     contentDescription = "Winner trophy",
                     tint = UnoYellow,
-                    modifier = Modifier.size(56.dp)
+                    modifier = Modifier.size(52.dp)
                 )
 
                 if (winner != null) {
                     AvatarBadge(
                         avatarId = winner.player.avatarId,
-                        size = 76.dp,
+                        size = 70.dp,
                         ringColor = GoldStar,
                         ringWidth = 4.dp
                     )
                     Text(
                         text = "${winner.player.name} Wins!",
-                        style = MaterialTheme.typography.displayMedium,
+                        style = MaterialTheme.typography.headlineLarge,
                         color = NavyDeep,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center
                     )
                 }
 
-                // Standings List
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     snapshot.rankings.forEach { entry ->
                         Surface(
@@ -1063,7 +1854,7 @@ private fun VictoryOverlay(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
@@ -1073,7 +1864,7 @@ private fun VictoryOverlay(
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.width(34.dp)
                                 )
-                                AvatarBadge(avatarId = entry.player.avatarId, size = 34.dp)
+                                AvatarBadge(avatarId = entry.player.avatarId, size = 32.dp)
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
                                     text = entry.player.name,
@@ -1109,7 +1900,7 @@ private fun VictoryOverlay(
                             colors = ButtonDefaults.buttonColors(containerColor = UnoGreen),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(54.dp)
+                                .height(52.dp)
                                 .testTag("play_again_button")
                         ) {
                             Text(
@@ -1125,7 +1916,7 @@ private fun VictoryOverlay(
                                 colors = ButtonDefaults.buttonColors(containerColor = UnoBlue),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(54.dp)
+                                    .height(52.dp)
                                     .testTag("back_to_lobby_button")
                             ) {
                                 Icon(Icons.Rounded.SwapHoriz, contentDescription = null)

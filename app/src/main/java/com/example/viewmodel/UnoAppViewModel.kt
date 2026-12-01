@@ -638,7 +638,7 @@ class UnoAppViewModel(application: Application) : AndroidViewModel(application) 
         when (ev.type) {
             EventType.PLAY -> soundManager.playCard()
             EventType.DRAW -> soundManager.playDraw()
-            EventType.SKIP, EventType.REVERSE, EventType.SKIP_EVERYONE, EventType.WILD_DRAW_COLOR ->
+            EventType.COLOR_CHANGE, EventType.SKIP, EventType.REVERSE, EventType.SKIP_EVERYONE, EventType.WILD_DRAW_COLOR ->
                 soundManager.playSpecial()
             EventType.FLIP_TO_DARK -> soundManager.playFlip(toDark = true)
             EventType.FLIP_TO_LIGHT -> soundManager.playFlip(toDark = false)

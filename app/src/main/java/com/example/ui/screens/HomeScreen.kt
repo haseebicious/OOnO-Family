@@ -70,6 +70,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.R
@@ -124,20 +125,31 @@ fun HomeScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.TopCenter
             ) {
-                val isWide = maxWidth >= 680.dp
+                val isWide = maxWidth >= 640.dp
+                val isShortLandscape = isWide && maxHeight < 520.dp
+                val bannerHeight = when {
+                    isShortLandscape -> 102.dp
+                    isWide -> 158.dp
+                    else -> 144.dp
+                }
+                val actionCardHeight = if (isShortLandscape) 72.dp else 88.dp
 
                 Column(
                     modifier = Modifier
                         .widthIn(max = 1040.dp)
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = if (isWide) 32.dp else 18.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
+                        .padding(
+                            horizontal = if (isWide) 28.dp else 18.dp,
+                            vertical = if (isShortLandscape) 10.dp else 16.dp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(if (isShortLandscape) 12.dp else 18.dp)
                 ) {
-                    // Header Bar
+                    // Responsive Header Bar (never wraps "Family" vertically on phones!)
                     HomeHeaderBar(
                         profile = uiState.profile,
                         isWide = isWide,
+                        isShortLandscape = isShortLandscape,
                         onOpenProfile = onOpenProfile,
                         onToggleSound = onToggleSound,
                         onOpenRules = onOpenRules
@@ -151,22 +163,26 @@ fun HomeScreen(
                     }
 
                     // Mode Choice Section
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = stringResource(R.string.choose_game_mode),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = InkDark,
-                            fontWeight = FontWeight.Bold
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(if (isShortLandscape) 8.dp else 12.dp)) {
+                        if (!isShortLandscape) {
+                            Text(
+                                text = stringResource(R.string.choose_game_mode),
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = InkDark,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
 
                         if (isWide) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(20.dp)
+                                horizontalArrangement = Arrangement.spacedBy(if (isShortLandscape) 14.dp else 20.dp)
                             ) {
                                 GameModeCard(
                                     mode = GameMode.CLASSIC,
                                     selected = uiState.selectedMode == GameMode.CLASSIC,
+                                    bannerHeight = bannerHeight,
+                                    compact = isShortLandscape,
                                     onClick = { onSelectMode(GameMode.CLASSIC) },
                                     modifier = Modifier
                                         .weight(1f)
@@ -175,6 +191,8 @@ fun HomeScreen(
                                 GameModeCard(
                                     mode = GameMode.FLIP,
                                     selected = uiState.selectedMode == GameMode.FLIP,
+                                    bannerHeight = bannerHeight,
+                                    compact = isShortLandscape,
                                     onClick = { onSelectMode(GameMode.FLIP) },
                                     modifier = Modifier
                                         .weight(1f)
@@ -186,6 +204,8 @@ fun HomeScreen(
                                 GameModeCard(
                                     mode = GameMode.CLASSIC,
                                     selected = uiState.selectedMode == GameMode.CLASSIC,
+                                    bannerHeight = bannerHeight,
+                                    compact = false,
                                     onClick = { onSelectMode(GameMode.CLASSIC) },
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -194,6 +214,8 @@ fun HomeScreen(
                                 GameModeCard(
                                     mode = GameMode.FLIP,
                                     selected = uiState.selectedMode == GameMode.FLIP,
+                                    bannerHeight = bannerHeight,
+                                    compact = false,
                                     onClick = { onSelectMode(GameMode.FLIP) },
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -210,7 +232,7 @@ fun HomeScreen(
                     if (isWide) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            horizontalArrangement = Arrangement.spacedBy(if (isShortLandscape) 12.dp else 16.dp)
                         ) {
                             PlayActionCard(
                                 title = stringResource(R.string.play_wifi_host),
@@ -218,6 +240,8 @@ fun HomeScreen(
                                 icon = Icons.Rounded.WifiTethering,
                                 containerColor = modeAccent,
                                 contentColor = Color.White,
+                                height = actionCardHeight,
+                                compact = isShortLandscape,
                                 onClick = onHostWifi,
                                 modifier = Modifier
                                     .weight(1f)
@@ -229,6 +253,8 @@ fun HomeScreen(
                                 icon = Icons.Rounded.Search,
                                 containerColor = secondaryAccent,
                                 contentColor = if (uiState.selectedMode == GameMode.FLIP) NavyDeep else Color.White,
+                                height = actionCardHeight,
+                                compact = isShortLandscape,
                                 onClick = onJoinWifi,
                                 modifier = Modifier
                                     .weight(1f)
@@ -240,6 +266,8 @@ fun HomeScreen(
                                 icon = Icons.Rounded.SmartToy,
                                 containerColor = UnoGreen,
                                 contentColor = Color.White,
+                                height = actionCardHeight,
+                                compact = isShortLandscape,
                                 onClick = onPlaySolo,
                                 modifier = Modifier
                                     .weight(1f)
@@ -254,6 +282,8 @@ fun HomeScreen(
                                 icon = Icons.Rounded.WifiTethering,
                                 containerColor = modeAccent,
                                 contentColor = Color.White,
+                                height = actionCardHeight,
+                                compact = false,
                                 onClick = onHostWifi,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -265,6 +295,8 @@ fun HomeScreen(
                                 icon = Icons.Rounded.Search,
                                 containerColor = secondaryAccent,
                                 contentColor = if (uiState.selectedMode == GameMode.FLIP) NavyDeep else Color.White,
+                                height = actionCardHeight,
+                                compact = false,
                                 onClick = onJoinWifi,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -276,6 +308,8 @@ fun HomeScreen(
                                 icon = Icons.Rounded.SmartToy,
                                 containerColor = UnoGreen,
                                 contentColor = Color.White,
+                                height = actionCardHeight,
+                                compact = false,
                                 onClick = onPlaySolo,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -284,7 +318,7 @@ fun HomeScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
             }
         }
@@ -304,138 +338,278 @@ fun HomeScreen(
 private fun HomeHeaderBar(
     profile: PlayerProfile,
     isWide: Boolean,
+    isShortLandscape: Boolean,
     onOpenProfile: () -> Unit,
     onToggleSound: () -> Unit,
     onOpenRules: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = UnoRed,
-                    shadowElevation = 4.dp
-                ) {
-                    Text(
-                        text = "UNO",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = GoldStar,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "Family",
-                    style = MaterialTheme.typography.displayMedium,
-                    color = NavyDeep,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = stringResource(R.string.home_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = InkMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-
+    if (isWide) {
+        // Wide Tablet / Horizontal Phone single-row header
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Kid Profile Chip
-            Surface(
-                onClick = onOpenProfile,
-                shape = RoundedCornerShape(28.dp),
-                color = Color.White,
-                shadowElevation = 3.dp,
-                border = BorderStroke(1.5.dp, Color(0xFFDCE3F0)),
-                modifier = Modifier.testTag("edit_profile_chip")
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AvatarBadge(avatarId = profile.avatarId, size = 38.dp, ringWidth = 2.dp)
-                    Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                BrandLogoRow(compact = isShortLandscape)
+                if (!isShortLandscape) {
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = profile.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = InkDark,
+                        text = stringResource(R.string.home_subtitle),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = InkMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = "Edit profile",
-                        tint = UnoBlue,
-                        modifier = Modifier.size(18.dp)
-                    )
                 }
             }
 
-            if (isWide) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ProfileChip(
+                    profile = profile,
+                    compact = isShortLandscape,
+                    onClick = onOpenProfile
+                )
+
                 FilledTonalButton(
                     onClick = onOpenRules,
                     shape = RoundedCornerShape(20.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(
+                        horizontal = if (isShortLandscape) 12.dp else 14.dp,
+                        vertical = if (isShortLandscape) 8.dp else 10.dp
+                    ),
                     modifier = Modifier.testTag("home_rules_button")
                 ) {
                     Icon(
                         Icons.AutoMirrored.Rounded.HelpOutline,
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.rules_button))
+                    Text(
+                        text = stringResource(R.string.rules_button),
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
-            } else {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White,
-                    shadowElevation = 2.dp
+
+                SoundCircleButton(
+                    soundEnabled = profile.soundEnabled,
+                    onClick = onToggleSound
+                )
+            }
+        }
+    } else {
+        // Portrait Phone 2-row header: Brand + icons on Row 1, Profile bar + subtitle on Row 2
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BrandLogoRow(compact = false)
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    IconButton(
-                        onClick = onOpenRules,
-                        modifier = Modifier.testTag("home_rules_button")
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White,
+                        shadowElevation = 2.dp
                     ) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.HelpOutline,
-                            contentDescription = "How to Play",
-                            tint = NavyDeep
-                        )
+                        IconButton(
+                            onClick = onOpenRules,
+                            modifier = Modifier.testTag("home_rules_button")
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.HelpOutline,
+                                contentDescription = "How to Play",
+                                tint = NavyDeep
+                            )
+                        }
                     }
+
+                    SoundCircleButton(
+                        soundEnabled = profile.soundEnabled,
+                        onClick = onToggleSound
+                    )
                 }
             }
 
+            // Friendly Player Profile Card + Subtitle on Portrait
             Surface(
-                shape = CircleShape,
+                onClick = onOpenProfile,
+                shape = RoundedCornerShape(22.dp),
                 color = Color.White,
-                shadowElevation = 2.dp
+                shadowElevation = 3.dp,
+                border = BorderStroke(1.5.dp, Color(0xFFDCE3F0)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("edit_profile_chip")
             ) {
-                IconButton(
-                    onClick = onToggleSound,
-                    modifier = Modifier.testTag("home_sound_toggle")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (profile.soundEnabled) {
-                            Icons.AutoMirrored.Rounded.VolumeUp
-                        } else {
-                            Icons.AutoMirrored.Rounded.VolumeOff
-                        },
-                        contentDescription = if (profile.soundEnabled) "Mute sound" else "Unmute sound",
-                        tint = if (profile.soundEnabled) UnoBlue else InkMuted
-                    )
+                    AvatarBadge(avatarId = profile.avatarId, size = 42.dp, ringWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = profile.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = InkDark,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = stringResource(R.string.home_subtitle),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = InkMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = UnoBlue.copy(alpha = 0.12f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Edit profile",
+                                tint = UnoBlue,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.edit_profile),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = UnoBlue
+                            )
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun BrandLogoRow(compact: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = UnoRed,
+            shadowElevation = 4.dp
+        ) {
+            Text(
+                text = "UNO",
+                style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                color = GoldStar,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(
+                    horizontal = if (compact) 10.dp else 12.dp,
+                    vertical = if (compact) 3.dp else 4.dp
+                )
+            )
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = "Family",
+            style = if (compact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displayMedium,
+            color = NavyDeep,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun ProfileChip(
+    profile: PlayerProfile,
+    compact: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(28.dp),
+        color = Color.White,
+        shadowElevation = 3.dp,
+        border = BorderStroke(1.5.dp, Color(0xFFDCE3F0)),
+        modifier = Modifier.testTag("edit_profile_chip")
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                start = 6.dp,
+                end = 12.dp,
+                top = if (compact) 4.dp else 5.dp,
+                bottom = if (compact) 4.dp else 5.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AvatarBadge(
+                avatarId = profile.avatarId,
+                size = if (compact) 32.dp else 38.dp,
+                ringWidth = 2.dp
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = profile.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = InkDark,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Icon(
+                imageVector = Icons.Rounded.Edit,
+                contentDescription = "Edit profile",
+                tint = UnoBlue,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SoundCircleButton(
+    soundEnabled: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = Color.White,
+        shadowElevation = 2.dp
+    ) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier.testTag("home_sound_toggle")
+        ) {
+            Icon(
+                imageVector = if (soundEnabled) {
+                    Icons.AutoMirrored.Rounded.VolumeUp
+                } else {
+                    Icons.AutoMirrored.Rounded.VolumeOff
+                },
+                contentDescription = if (soundEnabled) "Mute sound" else "Unmute sound",
+                tint = if (soundEnabled) UnoBlue else InkMuted
+            )
         }
     }
 }
@@ -444,6 +618,8 @@ private fun HomeHeaderBar(
 private fun GameModeCard(
     mode: GameMode,
     selected: Boolean,
+    bannerHeight: Dp,
+    compact: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -462,15 +638,15 @@ private fun GameModeCard(
         label = "mode_border"
     )
     val elevation by animateDpAsState(
-        targetValue = if (selected) 12.dp else 3.dp,
+        targetValue = if (selected) 10.dp else 3.dp,
         label = "mode_elevation"
     )
 
     Card(
         onClick = onClick,
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(if (compact) 22.dp else 28.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = elevation),
-        border = BorderStroke(if (selected) 4.dp else 2.dp, borderColor),
+        border = BorderStroke(if (selected) 3.5.dp else 2.dp, borderColor),
         colors = CardDefaults.cardColors(
             containerColor = if (isFlip) Color(0xFF1D133B) else Color.White
         ),
@@ -480,7 +656,7 @@ private fun GameModeCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(158.dp)
+                    .height(bannerHeight)
             ) {
                 Image(
                     painter = painterResource(
@@ -494,7 +670,6 @@ private fun GameModeCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                // Top gradient fade for badge legibility
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -505,19 +680,18 @@ private fun GameModeCard(
                         )
                 )
 
-                // Pill Badge
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = if (isFlip) FlipPurple else UnoRed,
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(14.dp)
+                        .padding(if (compact) 10.dp else 14.dp)
                 ) {
                     Text(
                         text = if (isFlip) "2-SIDED · LIGHT & DARK" else "CLASSIC · 108 CARDS",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
 
@@ -528,22 +702,22 @@ private fun GameModeCard(
                         shadowElevation = 4.dp,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(14.dp)
+                            .padding(if (compact) 10.dp else 14.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
                                 contentDescription = "Selected",
                                 tint = NavyDeep,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = "Selected",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = NavyDeep
                             )
                         }
@@ -552,14 +726,17 @@ private fun GameModeCard(
             }
 
             Column(
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.padding(
+                    horizontal = if (compact) 14.dp else 20.dp,
+                    vertical = if (compact) 10.dp else 14.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = stringResource(
                         if (isFlip) R.string.mode_flip_title else R.string.mode_classic_title
                     ),
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                     color = if (isFlip) Color.White else InkDark,
                     fontWeight = FontWeight.Bold
                 )
@@ -568,7 +745,9 @@ private fun GameModeCard(
                         if (isFlip) R.string.mode_flip_desc else R.string.mode_classic_desc
                     ),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (isFlip) Color(0xFFD5CEF2) else InkMuted
+                    color = if (isFlip) Color(0xFFD5CEF2) else InkMuted,
+                    maxLines = if (compact) 2 else 3,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -582,28 +761,30 @@ private fun PlayActionCard(
     icon: ImageVector,
     containerColor: Color,
     contentColor: Color,
+    height: Dp,
+    compact: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(if (compact) 20.dp else 24.dp),
         color = containerColor,
         contentColor = contentColor,
         shadowElevation = 6.dp,
-        modifier = modifier.height(92.dp)
+        modifier = modifier.height(height)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 18.dp),
+                .padding(horizontal = if (compact) 12.dp else 18.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(52.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .size(if (compact) 42.dp else 52.dp)
+                    .clip(RoundedCornerShape(if (compact) 13.dp else 16.dp))
                     .background(Color.White.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
             ) {
@@ -611,13 +792,13 @@ private fun PlayActionCard(
                     imageVector = icon,
                     contentDescription = null,
                     tint = contentColor,
-                    modifier = Modifier.size(30.dp)
+                    modifier = Modifier.size(if (compact) 24.dp else 30.dp)
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                     color = contentColor,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -625,7 +806,7 @@ private fun PlayActionCard(
                 )
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodyMedium,
                     color = contentColor.copy(alpha = 0.88f),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis

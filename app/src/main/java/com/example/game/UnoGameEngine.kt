@@ -327,7 +327,7 @@ class UnoGameEngine(
                     "${player.info.name} played FLIP! Back to the LIGHT SIDE!"
                 }
                 advanceTurn(1)
-                emitEvent(sideBanner, flipEvent)
+                emitEvent(sideBanner, flipEvent, highlightColor = activeColor)
             }
 
             CardValue.SKIP -> {
@@ -363,19 +363,21 @@ class UnoGameEngine(
                     pendingDrawCount += amount
                     val nextPlayer = players[nextIndex(1)]
                     advanceTurn(1)
-                    val colorHint = if (face.value.isWild()) " (${resolvedColor.displayName()})" else ""
+                    val colorHint = if (face.value.isWild()) " → ${resolvedColor.displayName()}" else ""
                     emitEvent(
                         "${player.info.name} played +$amount$colorHint! Stack is +$pendingDrawCount for ${nextPlayer.info.name}!",
-                        EventType.PLAY
+                        if (face.value.isWild()) EventType.COLOR_CHANGE else EventType.PLAY,
+                        highlightColor = if (face.value.isWild()) resolvedColor else null
                     )
                 } else {
                     val victim = players[nextIndex(1)]
                     val drawn = drawCardsFor(victim, amount)
                     advanceTurn(2)
-                    val colorHint = if (face.value.isWild()) " & chose ${resolvedColor.displayName()}" else ""
+                    val colorHint = if (face.value.isWild()) " → ${resolvedColor.displayName()}" else ""
                     emitEvent(
                         "${player.info.name} played +$amount$colorHint! ${victim.info.name} drew $drawn!",
-                        EventType.DRAW
+                        if (face.value.isWild()) EventType.COLOR_CHANGE else EventType.DRAW,
+                        highlightColor = if (face.value.isWild()) resolvedColor else null
                     )
                 }
             }
@@ -396,14 +398,19 @@ class UnoGameEngine(
                 victim.canBeCaught = false
                 advanceTurn(2)
                 emitEvent(
-                    "${player.info.name} picked ${resolvedColor.displayName()}! ${victim.info.name} drew $drawnCount cards!",
-                    EventType.WILD_DRAW_COLOR
+                    "${player.info.name} changed color to ${resolvedColor.displayName()}! ${victim.info.name} drew $drawnCount!",
+                    EventType.WILD_DRAW_COLOR,
+                    highlightColor = resolvedColor
                 )
             }
 
             CardValue.WILD -> {
                 advanceTurn(1)
-                emitEvent("${player.info.name} changed color to ${resolvedColor.displayName()}!", EventType.PLAY)
+                emitEvent(
+                    "${player.info.name} changed color to ${resolvedColor.displayName()}!",
+                    EventType.COLOR_CHANGE,
+                    highlightColor = resolvedColor
+                )
             }
 
             else -> {
@@ -686,9 +693,18 @@ class UnoGameEngine(
         currentTurnIndex = nextIndex(steps)
     }
 
-    private fun emitEvent(message: String, type: EventType) {
+    private fun emitEvent(
+        message: String,
+        type: EventType,
+        highlightColor: CardColor? = null
+    ) {
         eventCounter++
-        lastEvent = LastEvent(id = eventCounter, message = message, type = type)
+        lastEvent = LastEvent(
+            id = eventCounter,
+            message = message,
+            type = type,
+            highlightColor = highlightColor
+        )
     }
 }
 

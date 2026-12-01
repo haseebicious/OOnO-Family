@@ -185,6 +185,7 @@ enum class GamePhase {
 enum class EventType {
     INFO,
     PLAY,
+    COLOR_CHANGE,
     DRAW,
     SKIP,
     REVERSE,
@@ -201,7 +202,8 @@ enum class EventType {
 data class LastEvent(
     val id: Long,
     val message: String,
-    val type: EventType
+    val type: EventType,
+    val highlightColor: CardColor? = null
 )
 
 @JsonClass(generateAdapter = true)
