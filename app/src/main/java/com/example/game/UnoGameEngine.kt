@@ -327,29 +327,57 @@ class UnoGameEngine(
                     "${player.info.name} played FLIP! Back to the LIGHT SIDE!"
                 }
                 advanceTurn(1)
-                emitEvent(sideBanner, flipEvent, highlightColor = activeColor)
+                emitEvent(
+                    message = sideBanner,
+                    type = flipEvent,
+                    highlightColor = activeColor,
+                    actorPlayerId = player.info.id,
+                    playedCard = card
+                )
             }
 
             CardValue.SKIP -> {
                 val skipped = players[nextIndex(1)]
                 advanceTurn(2)
-                emitEvent("${player.info.name} skipped ${skipped.info.name}!", EventType.SKIP)
+                emitEvent(
+                    message = "${player.info.name} skipped ${skipped.info.name}!",
+                    type = EventType.SKIP,
+                    actorPlayerId = player.info.id,
+                    targetPlayerId = skipped.info.id,
+                    playedCard = card
+                )
             }
 
             CardValue.SKIP_EVERYONE -> {
                 // Current player immediately plays again!
-                emitEvent("${player.info.name} skipped EVERYONE! Go again!", EventType.SKIP_EVERYONE)
+                emitEvent(
+                    message = "${player.info.name} skipped EVERYONE! Go again!",
+                    type = EventType.SKIP_EVERYONE,
+                    actorPlayerId = player.info.id,
+                    playedCard = card
+                )
             }
 
             CardValue.REVERSE -> {
                 if (players.size == 2) {
                     val skipped = players[nextIndex(1)]
                     advanceTurn(2)
-                    emitEvent("${player.info.name} reversed & skipped ${skipped.info.name}!", EventType.REVERSE)
+                    emitEvent(
+                        message = "${player.info.name} reversed & skipped ${skipped.info.name}!",
+                        type = EventType.REVERSE,
+                        actorPlayerId = player.info.id,
+                        targetPlayerId = skipped.info.id,
+                        playedCard = card
+                    )
                 } else {
                     direction = -direction
                     advanceTurn(1)
-                    emitEvent("${player.info.name} reversed direction!", EventType.REVERSE)
+                    emitEvent(
+                        message = "${player.info.name} reversed direction!",
+                        type = EventType.REVERSE,
+                        actorPlayerId = player.info.id,
+                        playedCard = card
+                    )
                 }
             }
 
@@ -365,9 +393,11 @@ class UnoGameEngine(
                     advanceTurn(1)
                     val colorHint = if (face.value.isWild()) " → ${resolvedColor.displayName()}" else ""
                     emitEvent(
-                        "${player.info.name} played +$amount$colorHint! Stack is +$pendingDrawCount for ${nextPlayer.info.name}!",
-                        if (face.value.isWild()) EventType.COLOR_CHANGE else EventType.PLAY,
-                        highlightColor = if (face.value.isWild()) resolvedColor else null
+                        message = "${player.info.name} played +$amount$colorHint! Stack is +$pendingDrawCount for ${nextPlayer.info.name}!",
+                        type = if (face.value.isWild()) EventType.COLOR_CHANGE else EventType.PLAY,
+                        highlightColor = if (face.value.isWild()) resolvedColor else null,
+                        actorPlayerId = player.info.id,
+                        playedCard = card
                     )
                 } else {
                     val victim = players[nextIndex(1)]
@@ -375,9 +405,13 @@ class UnoGameEngine(
                     advanceTurn(2)
                     val colorHint = if (face.value.isWild()) " → ${resolvedColor.displayName()}" else ""
                     emitEvent(
-                        "${player.info.name} played +$amount$colorHint! ${victim.info.name} drew $drawn!",
-                        if (face.value.isWild()) EventType.COLOR_CHANGE else EventType.DRAW,
-                        highlightColor = if (face.value.isWild()) resolvedColor else null
+                        message = "${player.info.name} played +$amount$colorHint! ${victim.info.name} drew $drawn!",
+                        type = if (face.value.isWild()) EventType.COLOR_CHANGE else EventType.DRAW,
+                        highlightColor = if (face.value.isWild()) resolvedColor else null,
+                        actorPlayerId = player.info.id,
+                        targetPlayerId = victim.info.id,
+                        cardsMoved = drawn,
+                        playedCard = card
                     )
                 }
             }
@@ -398,26 +432,34 @@ class UnoGameEngine(
                 victim.canBeCaught = false
                 advanceTurn(2)
                 emitEvent(
-                    "${player.info.name} changed color to ${resolvedColor.displayName()}! ${victim.info.name} drew $drawnCount!",
-                    EventType.WILD_DRAW_COLOR,
-                    highlightColor = resolvedColor
+                    message = "${player.info.name} changed color to ${resolvedColor.displayName()}! ${victim.info.name} drew $drawnCount!",
+                    type = EventType.WILD_DRAW_COLOR,
+                    highlightColor = resolvedColor,
+                    actorPlayerId = player.info.id,
+                    targetPlayerId = victim.info.id,
+                    cardsMoved = drawnCount,
+                    playedCard = card
                 )
             }
 
             CardValue.WILD -> {
                 advanceTurn(1)
                 emitEvent(
-                    "${player.info.name} changed color to ${resolvedColor.displayName()}!",
-                    EventType.COLOR_CHANGE,
-                    highlightColor = resolvedColor
+                    message = "${player.info.name} changed color to ${resolvedColor.displayName()}!",
+                    type = EventType.COLOR_CHANGE,
+                    highlightColor = resolvedColor,
+                    actorPlayerId = player.info.id,
+                    playedCard = card
                 )
             }
 
             else -> {
                 advanceTurn(1)
                 emitEvent(
-                    "${player.info.name} played ${face.color.displayName()} ${face.value.shortLabel()}",
-                    EventType.PLAY
+                    message = "${player.info.name} played ${face.color.displayName()} ${face.value.shortLabel()}",
+                    type = EventType.PLAY,
+                    actorPlayerId = player.info.id,
+                    playedCard = card
                 )
             }
         }
@@ -437,7 +479,13 @@ class UnoGameEngine(
             pendingDrawCount = 0
             val drawn = drawCardsFor(player, count)
             advanceTurn(1)
-            emitEvent("${player.info.name} drew $drawn cards!", EventType.DRAW)
+            emitEvent(
+                message = "${player.info.name} drew $drawn cards!",
+                type = EventType.DRAW,
+                actorPlayerId = player.info.id,
+                targetPlayerId = player.info.id,
+                cardsMoved = drawn
+            )
             return true
         }
 
@@ -466,10 +514,22 @@ class UnoGameEngine(
 
         if (playableNow) {
             drawnCardIdToPlay = drawnCard.id
-            emitEvent("${player.info.name} drew a playable card!", EventType.DRAW)
+            emitEvent(
+                message = "${player.info.name} drew a playable card!",
+                type = EventType.DRAW,
+                actorPlayerId = player.info.id,
+                targetPlayerId = player.info.id,
+                cardsMoved = 1
+            )
         } else {
             advanceTurn(1)
-            emitEvent("${player.info.name} drew a card.", EventType.DRAW)
+            emitEvent(
+                message = "${player.info.name} drew a card.",
+                type = EventType.DRAW,
+                actorPlayerId = player.info.id,
+                targetPlayerId = player.info.id,
+                cardsMoved = 1
+            )
         }
         return true
     }
@@ -507,8 +567,11 @@ class UnoGameEngine(
 
         val drawn = drawCardsFor(target, 2)
         emitEvent(
-            "${catcher.info.name} caught ${target.info.name}! +$drawn penalty cards!",
-            EventType.CATCH_PENALTY
+            message = "${catcher.info.name} caught ${target.info.name}! +$drawn penalty cards!",
+            type = EventType.CATCH_PENALTY,
+            actorPlayerId = catcher.info.id,
+            targetPlayerId = target.info.id,
+            cardsMoved = drawn
         )
         return true
     }
@@ -696,14 +759,22 @@ class UnoGameEngine(
     private fun emitEvent(
         message: String,
         type: EventType,
-        highlightColor: CardColor? = null
+        highlightColor: CardColor? = null,
+        actorPlayerId: String? = null,
+        targetPlayerId: String? = null,
+        cardsMoved: Int = 0,
+        playedCard: UnoCard? = null
     ) {
         eventCounter++
         lastEvent = LastEvent(
             id = eventCounter,
             message = message,
             type = type,
-            highlightColor = highlightColor
+            highlightColor = highlightColor,
+            actorPlayerId = actorPlayerId,
+            targetPlayerId = targetPlayerId,
+            cardsMoved = cardsMoved,
+            playedCard = playedCard
         )
     }
 }

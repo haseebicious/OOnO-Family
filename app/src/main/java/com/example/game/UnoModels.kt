@@ -203,7 +203,11 @@ data class LastEvent(
     val id: Long,
     val message: String,
     val type: EventType,
-    val highlightColor: CardColor? = null
+    val highlightColor: CardColor? = null,
+    val actorPlayerId: String? = null,
+    val targetPlayerId: String? = null,
+    val cardsMoved: Int = 0,
+    val playedCard: UnoCard? = null
 )
 
 @JsonClass(generateAdapter = true)
